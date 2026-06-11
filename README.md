@@ -1,5 +1,7 @@
 # whoops — which meeting (and which coworker) spikes your heart rate?
 
+**Website: [whoop.vantis.sh](https://whoop.vantis.sh)**
+
 Correlates per-minute heart rate from your wearable with your work
 calendar. For every meeting it computes how far your heart rate rose
 above the surrounding baseline, then fits a ridge regression over
