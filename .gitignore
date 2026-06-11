@@ -1,0 +1,9 @@
+# secrets
+config.json
+.tokens.json
+
+# local data
+data/hr_cache/
+out/
+*.pyc
+__pycache__/
