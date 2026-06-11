@@ -43,9 +43,14 @@ DEFAULTS: dict[str, Any] = {
     "self": [],
     "providers": {
         "whoop": {
+            # official OAuth (aggregates only — no per-minute HR):
             "client_id": "",
             "client_secret": "",
             "redirect_uri": "http://localhost:8765/callback",
+            # unofficial login for the per-minute HR stream:
+            "email": "",
+            "password": "",
+            "mode": "unofficial",
         },
         "fitbit": {
             "client_id": "",
@@ -79,7 +84,10 @@ def _deep_merge(base: dict, override: dict) -> dict:
 
 def load_config() -> dict[str, Any]:
     if CONFIG_PATH.exists():
-        user = json.loads(CONFIG_PATH.read_text())
+        try:
+            user = json.loads(CONFIG_PATH.read_text())
+        except json.JSONDecodeError as e:
+            raise SystemExit(f"config.json is not valid JSON: {e}") from e
     else:
         user = {}
     return _deep_merge(DEFAULTS, user)
@@ -103,5 +111,11 @@ def load_tokens() -> dict[str, Any]:
 
 
 def save_tokens(tokens: dict[str, Any]) -> None:
-    TOKENS_PATH.write_text(json.dumps(tokens, indent=2) + "\n")
-    TOKENS_PATH.chmod(0o600)
+    # atomic write: a crash mid-write must never leave a half-written or
+    # stale token file (single-use refresh tokens are unrecoverable).
+    import os
+
+    tmp = TOKENS_PATH.with_suffix(TOKENS_PATH.suffix + ".tmp")
+    tmp.write_text(json.dumps(tokens, indent=2) + "\n")
+    tmp.chmod(0o600)
+    os.replace(tmp, TOKENS_PATH)

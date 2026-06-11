@@ -27,7 +27,9 @@ def run_scoring(
     win_start = datetime.combine(start, time.min, tzinfo=tz)
     win_end = datetime.combine(end + timedelta(days=1), time.min, tzinfo=tz)
 
-    hr = load_range(provider, start, end, tz)
+    # pad the HR cache load by a day on each side so meetings near midnight
+    # at the range edges still have their full ±baseline window available
+    hr = load_range(provider, start - timedelta(days=1), end + timedelta(days=1), tz)
     if not hr:
         raise SystemExit(
             f"no HR data cached for {start}..{end} — run 'sync'/'import' first "
@@ -48,8 +50,13 @@ def run_scoring(
     people, lam = score_people(scores, a["ridge_lambdas"])
 
     attendees_total = len({p for m in meetings for p in m.attendees})
+    # show wear only for the requested range, not the ±1 day baseline pad
+    wear = [
+        w for w in daily_wear(hr, tz)
+        if start.isoformat() <= w[0].split(" ")[1] <= end.isoformat()
+    ]
     report = terminal.render(
-        wear=daily_wear(hr, tz),
+        wear=wear,
         meetings_total=len(meetings),
         attendees_total=attendees_total,
         scores=scores,

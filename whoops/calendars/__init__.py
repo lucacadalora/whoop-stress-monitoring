@@ -38,6 +38,9 @@ def _apply_identity(meetings: list[Meeting], cfg: dict) -> list[Meeting]:
     """Strip the user's own identity and apply the anonymize map."""
     selves = {s.lower() for s in cfg.get("self", [])}
     anon = {k.lower(): v for k, v in cfg.get("anonymize", {}).items()}
+    # track which raw identities map to each local-part so that two distinct
+    # people sharing a local-part (john@a.com vs john@b.com) don't collapse
+    localpart_owners: dict[str, str] = {}
 
     def mask(raw: str) -> str | None:
         low = raw.lower()
@@ -45,8 +48,18 @@ def _apply_identity(meetings: list[Meeting], cfg: dict) -> list[Meeting]:
             return None
         if low in anon:
             return anon[low]
-        # default mask: email local-part
-        return raw.split("@")[0] if "@" in raw else raw
+        if "@" not in raw:
+            return raw
+        local = raw.split("@")[0]
+        owner = localpart_owners.get(local)
+        if owner is None:
+            localpart_owners[local] = low
+            return local
+        if owner == low:
+            return local
+        # collision: a different identity already owns this local-part —
+        # disambiguate by appending the domain so they stay distinct
+        return f"{local}@{raw.split('@', 1)[1]}"
 
     for m in meetings:
         seen: list[str] = []

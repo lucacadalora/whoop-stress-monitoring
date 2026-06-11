@@ -35,8 +35,13 @@ def score_people(
 
     x = [[1.0 if p in s.meeting.attendees else 0.0 for p in people] for s in scores]
     y = [s.dbpm for s in scores]
-    beta, lam = ridge_with_loocv(x, y, lambdas)
-    effects = dict(zip(people, beta[1:]))
+    try:
+        beta, lam = ridge_with_loocv(x, y, lambdas)
+        effects: dict[str, float] | None = dict(zip(people, beta[1:]))
+    except ValueError:
+        # singular design (e.g. ridge_lambdas=[0] with collinear attendees)
+        # — degrade to naive effects so a leaderboard still prints.
+        effects, lam = None, 0.0
 
     out: list[PersonScore] = []
     overall = sum(y) / len(y)
@@ -52,7 +57,7 @@ def score_people(
                 attendee=p,
                 n_meetings=n,
                 naive=naive,
-                ridge=effects[p],
+                ridge=effects[p] if effects is not None else naive,
                 reliability=rel,
                 label="",
             )

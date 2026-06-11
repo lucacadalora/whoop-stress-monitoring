@@ -173,33 +173,54 @@ def _serve_until_code(server: http.server.HTTPServer) -> None:
         server.handle_request()
 
 
-def _input_or_wait(done) -> str:
-    """Block on stdin, but return early if the loopback caught the code."""
+def _input_or_wait(done, deadline_s: float = 300.0) -> str:
+    """Block on stdin, but return early if the loopback caught the code.
+
+    Stops on stdin EOF (readline() == '') so a closed/non-interactive
+    stdin doesn't spin, and gives up after deadline_s so a missed
+    redirect fails loudly instead of hanging forever.
+    """
     import select
     import sys
+    import time as _time
 
-    buf = ""
+    start = _time.monotonic()
     while not done():
+        if _time.monotonic() - start > deadline_s:
+            return ""
         r, _, _ = select.select([sys.stdin], [], [], 0.5)
         if r:
-            buf = sys.stdin.readline().strip()
+            line = sys.stdin.readline()
+            if line == "":  # EOF — rely solely on the loopback from here
+                while not done():
+                    if _time.monotonic() - start > deadline_s:
+                        return ""
+                    _time.sleep(0.2)
+                return ""
+            buf = line.strip()
             if buf:
                 return buf
-    return buf
+    return ""
 
 
 def _extract_code(pasted: str, expect_state: str) -> str:
+    import secrets as _secrets
+
     q = urllib.parse.parse_qs(urllib.parse.urlparse(pasted).query)
     if "error" in q:
         raise OAuthError(f"authorization denied: {q['error'][0]}")
-    got_state = (q.get("state") or [""])[0]
-    if got_state and got_state != expect_state:
-        raise OAuthError("state mismatch — possible CSRF, aborting")
     code = (q.get("code") or [""])[0]
-    if not code:
-        # maybe they pasted the bare code
-        return pasted if len(pasted) > 10 and "/" not in pasted else ""
-    return code
+    if code:
+        got_state = (q.get("state") or [""])[0]
+        # a real redirect URL carries state — require it to match
+        if not got_state or not _secrets.compare_digest(got_state, expect_state):
+            raise OAuthError("state mismatch — possible CSRF, aborting")
+        return code
+    # bare code paste (no query string at all) — allowed, but only when the
+    # input clearly isn't a URL that simply lost its state
+    if "?" in pasted or "://" in pasted:
+        raise OAuthError("redirect URL missing code/state — re-run auth")
+    return pasted if len(pasted) > 10 and "/" not in pasted else ""
 
 
 def refresh_token(

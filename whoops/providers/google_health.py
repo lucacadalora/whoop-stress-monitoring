@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.parse
 import zipfile
 from datetime import date, datetime, timezone
@@ -67,6 +68,7 @@ class GoogleHealthProvider(HRProvider):
             scopes=SCOPES,
             extra_authorize={"access_type": "offline", "prompt": "consent"},
         )
+        tok["obtained_at"] = int(time.time())
         tokens = load_tokens()
         tokens["google"] = tok
         save_tokens(tokens)
@@ -77,7 +79,11 @@ class GoogleHealthProvider(HRProvider):
         tok = tokens.get("google")
         if not tok:
             raise SystemExit("not authorized — run: python3 -m whoops auth google")
-        if tok.get("refresh_token"):
+        # only refresh when the cached access token is near expiry — not on
+        # every fetch_day (which wastes quota and risks losing a rotated
+        # refresh token mid-backfill)
+        age = int(time.time()) - tok.get("obtained_at", 0)
+        if tok.get("refresh_token") and age > tok.get("expires_in", 3600) - 300:
             fresh = oauth.refresh_token(
                 TOKEN_URL,
                 self.pcfg["client_id"],
@@ -85,6 +91,7 @@ class GoogleHealthProvider(HRProvider):
                 self.pcfg.get("client_secret", ""),
             )
             fresh.setdefault("refresh_token", tok["refresh_token"])
+            fresh["obtained_at"] = int(time.time())
             tokens["google"] = fresh
             save_tokens(tokens)
             return fresh["access_token"]

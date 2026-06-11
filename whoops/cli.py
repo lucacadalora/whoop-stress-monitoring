@@ -70,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     cfg = load_config()
 
+    if args.cmd in ("sync", "score") and args.date_from > args.date_to:
+        raise SystemExit("--from must be on or before --to")
+    if args.cmd == "demo" and args.days < 1:
+        raise SystemExit("--days must be >= 1")
+
     if args.cmd == "init":
         created = write_default_config()
         print("config.json written" if created else "config.json already exists — not touching it")
@@ -161,12 +166,40 @@ def _cmd_demo(cfg, args) -> int:
     print("\n[demo] hidden ground truth this run was generated from:")
     for name, w in truth:
         print(f"    {name:<16} {w:+.1f} bpm")
-    est = [p.attendee for p in people]
+
+    rho = _spearman(
+        {p.attendee: p.ridge for p in people}, GROUND_TRUTH
+    )
+    est_rank = [p.attendee for p in people]
     true_rank = [name for name, _ in truth]
-    hits = sum(1 for a, b in zip(est, true_rank) if a == b)
-    print(f"[demo] ridge recovered {hits}/{len(true_rank)} exact rank positions "
-          "(ordering, not magnitude, is what matters)")
+    top_ok = est_rank and est_rank[0] == true_rank[0]
+    bot_ok = est_rank and est_rank[-1] == true_rank[-1]
+    print(
+        f"\n[demo] validation — ridge effect vs planted truth: "
+        f"Spearman rank correlation = {rho:+.2f} "
+        f"(1.0 = perfect ordering)"
+    )
+    print(
+        f"[demo]   top stressor identified: {'yes (' + true_rank[0] + ')' if top_ok else 'no'}; "
+        f"most calming identified: {'yes (' + true_rank[-1] + ')' if bot_ok else 'no'}"
+    )
+    print("[demo]   middle ranks may swap — their true effects differ by <0.5 bpm.")
     return 0
+
+
+def _spearman(est: dict, truth: dict) -> float:
+    names = [n for n in truth if n in est]
+    if len(names) < 2:
+        return 0.0
+
+    def ranks(values: dict) -> dict:
+        order = sorted(names, key=lambda n: values[n])
+        return {n: i for i, n in enumerate(order)}
+
+    re, rt = ranks(est), ranks(truth)
+    n = len(names)
+    d2 = sum((re[k] - rt[k]) ** 2 for k in names)
+    return 1.0 - (6.0 * d2) / (n * (n * n - 1))
 
 
 def _cmd_providers(cfg) -> int:

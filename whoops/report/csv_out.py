@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 from pathlib import Path
 
 from ..models import MeetingScore, PersonScore
@@ -33,7 +34,9 @@ def write_meeting_scores(path: Path, scores: list[MeetingScore]) -> None:
                     f"{s.baseline_std:.2f}",
                     s.minutes_covered,
                     s.minutes_total,
-                    ";".join(s.meeting.attendees),
+                    # JSON-encode so attendee names containing ';' stay
+                    # unambiguous (and CSV-quoting handles the rest)
+                    json.dumps(s.meeting.attendees, ensure_ascii=False),
                 ]
             )
 

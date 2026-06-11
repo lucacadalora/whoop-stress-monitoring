@@ -33,7 +33,12 @@ def _parse_dt(value: str, tz) -> datetime:
 
 def load_json_events(path: Path, cfg: dict) -> list[Meeting]:
     tz = tzinfo(cfg)
-    raw = json.loads(path.read_text())
+    if not path.exists():
+        raise SystemExit(f"calendar file not found: {path}")
+    try:
+        raw = json.loads(path.read_text())
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"calendar file is not valid JSON ({path}): {e}") from e
 
     if isinstance(raw, dict) and "items" in raw:  # Google API dump
         return _from_gcal_items(raw["items"], tz, str(path))

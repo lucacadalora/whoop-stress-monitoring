@@ -140,7 +140,7 @@ def _parse_fit_records(blob: bytes, pos: int, end: int, out: list) -> None:
                 if ts < last_ts:  # 5-bit offset rolled over
                     ts += 0x20
                 last_ts = ts
-            pos, fields = _read_data(blob, pos, d)
+            pos, fields = _read_data(blob, pos, d, end)
             new_last, sample = _hr_from_fields(d["global"], fields, last_ts, last_ts)
             if new_last is not None:
                 last_ts = new_last
@@ -169,15 +169,17 @@ def _parse_fit_records(blob: bytes, pos: int, end: int, out: list) -> None:
                 if pos >= end:
                     return
                 n_dev = blob[pos]
-                pos += 1 + n_dev * 3
-                # dev field sizes live in their definitions; data length is
-                # included in each dev field def's size byte:
-                dev_bytes = 0  # accounted below via dev field defs
-                # (dev field defs are (field_num, size, dev_data_index))
+                if pos + 1 + n_dev * 3 > end:  # truncated dev-field defs
+                    return
+                pos += 1
+                # each dev field def is (field_num, size, dev_data_index);
+                # we only need the sizes to know how many bytes to skip in
+                # the data message body.
                 dev_defs = [
-                    (blob[p], blob[p + 1], blob[p + 2])
-                    for p in range(pos - n_dev * 3, pos, 3)
+                    (blob[pos + i * 3], blob[pos + i * 3 + 1], blob[pos + i * 3 + 2])
+                    for i in range(n_dev)
                 ]
+                pos += n_dev * 3
                 dev_bytes = sum(s for _, s, _ in dev_defs)
             defs[local_id] = {
                 "global": global_num,
@@ -192,7 +194,7 @@ def _parse_fit_records(blob: bytes, pos: int, end: int, out: list) -> None:
         d = defs.get(local_id)
         if d is None:
             return
-        pos, fields = _read_data(blob, pos, d)
+        pos, fields = _read_data(blob, pos, d, end)
         new_last, sample = _hr_from_fields(d["global"], fields, None, last_ts)
         if new_last is not None:
             last_ts = new_last
@@ -200,9 +202,12 @@ def _parse_fit_records(blob: bytes, pos: int, end: int, out: list) -> None:
             out.append(sample)
 
 
-def _read_data(blob: bytes, pos: int, d: dict) -> tuple[int, dict[int, int]]:
+def _read_data(blob: bytes, pos: int, d: dict, end: int) -> tuple[int, dict[int, int]]:
     """Read one data message, return (new_pos, {field_num: int_value})."""
     fmt = d["fmt"]
+    msg_len = sum(size for _, size, _ in d["fields"]) + d["dev_bytes"]
+    if pos + msg_len > end:  # truncated final message — stop cleanly
+        return end, {}
     values: dict[int, int] = {}
     for field_num, size, _base in d["fields"]:
         raw = blob[pos : pos + size]
@@ -239,6 +244,9 @@ def _hr_from_fields(
         t16 = fields.get(26)
         if ts is None and t16 is not None and last_ts is not None:
             ts = last_ts + ((t16 - (last_ts & 0xFFFF)) & 0xFFFF)
+            # advance the base so the next timestamp_16 is relative to THIS
+            # message, not the last full (field-253) timestamp
+            new_last = ts
         if ts is not None and hr is not None and 25 <= hr <= 250:
             return new_last, (ts + FIT_EPOCH_OFFSET, float(hr))
         return new_last, None

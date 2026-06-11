@@ -84,8 +84,10 @@ def save_day(provider: str, day_iso: str, samples: list[tuple[int, float]]) -> P
 def load_range(provider: str | None, start: date, end: date, tz=None) -> HRSeries:
     """Merge cached days in [start, end] into one HRSeries.
 
-    provider=None merges every provider subdirectory (last write wins per
-    minute) — useful if you wear two devices or switch mid-week.
+    provider=None merges every provider subdirectory. When two providers
+    have data for the same minute, the most recently written file wins
+    (so a fresh re-sync deterministically overrides older data, regardless
+    of provider directory name).
     """
     hr: HRSeries = {}
     if not HR_CACHE_DIR.exists():
@@ -98,11 +100,13 @@ def load_range(provider: str | None, start: date, end: date, tz=None) -> HRSerie
     day = start
     while day <= end:
         iso = day.isoformat()
-        for d in dirs:
-            f = d / f"{iso}.json"
-            if f.exists():
-                data = json.loads(f.read_text())
-                for m, b in data.get("samples", []):
-                    hr[int(m)] = float(b)
+        # files sorted oldest-first so the newest write applies last
+        files = [d / f"{iso}.json" for d in dirs]
+        files = [f for f in files if f.exists()]
+        files.sort(key=lambda f: f.stat().st_mtime)
+        for f in files:
+            data = json.loads(f.read_text())
+            for m, b in data.get("samples", []):
+                hr[int(m)] = float(b)
         day += timedelta(days=1)
     return hr

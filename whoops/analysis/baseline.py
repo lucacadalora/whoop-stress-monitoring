@@ -55,7 +55,7 @@ def score_meetings(
             range(hi + 1, hi + 1 + baseline_minutes)
         )
         base = [hr[t] for t in window if t in hr and t not in busy]
-        if len(base) < min_baseline_minutes:
+        if len(base) < max(1, min_baseline_minutes):  # never feed _mean_std []
             skipped.append((m, f"baseline only {len(base)} min"))
             continue
 

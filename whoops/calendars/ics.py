@@ -159,9 +159,9 @@ def _expand_rrule(
     default_tz,
 ) -> list[datetime]:
     freq = rrule.get("FREQ", "").upper()
-    if freq not in ("DAILY", "WEEKLY"):
-        return []  # MONTHLY/YEARLY work meetings are rare; skip with a warning upstream
-    interval = int(rrule.get("INTERVAL", "1"))
+    if freq not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+        return []  # HOURLY/MINUTELY/SECONDLY are not real meeting cadences
+    interval = max(1, int(rrule.get("INTERVAL", "1")))
     count = int(rrule["COUNT"]) if "COUNT" in rrule else None
     until: datetime | None = None
     if "UNTIL" in rrule:
@@ -170,15 +170,19 @@ def _expand_rrule(
             until = datetime.strptime(u, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
         elif "T" in u:
             until = datetime.strptime(u, "%Y%m%dT%H%M%S").replace(tzinfo=default_tz)
-        else:
+        else:  # date-only UNTIL is inclusive of the whole day
             until = datetime.strptime(u, "%Y%m%d").replace(
-                hour=23, minute=59, tzinfo=default_tz
+                hour=23, minute=59, second=59, microsecond=999999, tzinfo=default_tz
             )
 
     if freq == "WEEKLY" and "BYDAY" in rrule:
         bydays = {WEEKDAYS[d] for d in rrule["BYDAY"].split(",") if d in WEEKDAYS}
     else:
         bydays = {dtstart.weekday()}
+    if freq == "MONTHLY" and "BYMONTHDAY" in rrule:
+        monthdays = {int(x) for x in rrule["BYMONTHDAY"].split(",") if x.lstrip("-").isdigit() and int(x) > 0}
+    else:
+        monthdays = {dtstart.day}
 
     occurrences: list[datetime] = []
     n_made = 0
@@ -187,14 +191,30 @@ def _expand_rrule(
     # week arithmetic on calendar dates, not instants — DST shifts would
     # otherwise make a week 13d23h/14d1h and break interval counting
     week0 = dtstart.date() - timedelta(days=dtstart.weekday())
+    # Without COUNT, an event that started years ago needn't be walked day
+    # by day from its origin — fast-forward to just before the window.
+    # (COUNT requires counting every occurrence from the start, so skip it.)
+    if count is None and day + duration < win_start:
+        target = (win_start - duration).date() - timedelta(days=2)
+        if target > day.date():
+            day = day.replace(year=target.year, month=target.month, day=target.day)
     hard_stop = win_end + timedelta(days=1)
     while day < hard_stop:
         ok = False
         if freq == "DAILY":
             ok = ((day.date() - dtstart.date()).days % interval) == 0
-        else:  # WEEKLY
+        elif freq == "WEEKLY":
             weeks = ((day.date() - timedelta(days=day.weekday())) - week0).days // 7
             ok = (weeks % interval) == 0 and day.weekday() in bydays
+        elif freq == "MONTHLY":
+            months = (day.year - dtstart.year) * 12 + (day.month - dtstart.month)
+            ok = months >= 0 and (months % interval) == 0 and day.day in monthdays
+        else:  # YEARLY — same month/day as DTSTART, every `interval` years
+            ok = (
+                day.month == dtstart.month
+                and day.day == dtstart.day
+                and ((day.year - dtstart.year) % interval) == 0
+            )
         if ok and day >= dtstart:
             if until and day > until:
                 break
@@ -209,6 +229,8 @@ def _expand_rrule(
 
 def load_ics(path: Path, cfg: dict, win_start: datetime, win_end: datetime) -> list[Meeting]:
     default_tz = tzinfo(cfg)
+    if not path.exists():
+        raise SystemExit(f"calendar file not found: {path}")
     raw_events = _parse_events(path.read_text(encoding="utf-8", errors="replace"))
 
     # RECURRENCE-ID overrides: (uid, original start) -> replacement/cancellation
@@ -273,10 +295,13 @@ def load_ics(path: Path, cfg: dict, win_start: datetime, win_end: datetime) -> l
                     meetings.append(m)
             continue
 
+        # EXDATE without its own TZID must anchor to the event's DTSTART
+        # zone (not the calendar default) or it won't match the instances.
+        event_tz = start.tzinfo if start.tzinfo else default_tz
         exdates: set[datetime] = set()
         for p, v in ev.all("EXDATE"):
             for chunk in v.split(","):
-                d = _parse_ics_dt(chunk, p, default_tz)
+                d = _parse_ics_dt(chunk, p, event_tz)
                 if d:
                     exdates.add(d)
 
@@ -308,16 +333,19 @@ def load_ics(path: Path, cfg: dict, win_start: datetime, win_end: datetime) -> l
 
 
 def _parse_duration(value: str) -> timedelta:
-    """Parse simple ISO-8601 durations like PT1H30M / PT45M / P1D."""
+    """Parse ISO-8601 durations like PT1H30M / PT45M / P1D / P2W."""
     import re
 
     m = re.fullmatch(
-        r"-?P(?:(?P<d>\d+)D)?(?:T(?:(?P<h>\d+)H)?(?:(?P<m>\d+)M)?(?:(?P<s>\d+)S)?)?",
+        r"(?P<sign>[+-]?)P(?:(?P<w>\d+)W)?(?:(?P<d>\d+)D)?"
+        r"(?:T(?:(?P<h>\d+)H)?(?:(?P<m>\d+)M)?(?:(?P<s>\d+)S)?)?",
         value,
     )
     if not m:
         return timedelta(hours=1)
-    return timedelta(
+    sign = -1 if m.group("sign") == "-" else 1
+    return sign * timedelta(
+        weeks=int(m.group("w") or 0),
         days=int(m.group("d") or 0),
         hours=int(m.group("h") or 0),
         minutes=int(m.group("m") or 0),

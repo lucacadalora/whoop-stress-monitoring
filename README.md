@@ -91,21 +91,31 @@ Unmapped attendees fall back to their email local-part.
 ### WHOOP (your device)
 
 WHOOP's **official** developer API (developer.whoop.com) exposes
-cycles/recovery/sleep/workout *aggregates* — not the continuous HR
-stream. The per-minute stream the WHOOP app itself shows comes from an
-**internal** endpoint, which this tool also supports (that's the
-"reverse engineered" part of the tweet).
+cycles/recovery/sleep/workout *aggregates* — confirmed (June 2026) to
+have **no** continuous HR endpoint. The per-minute stream the WHOOP app
+itself shows comes from an **internal** endpoint
+(`metrics-service/v1/metrics/user/{id}?name=heart_rate&step=60`), which
+this tool uses — that's the "reverse engineered" part of the tweet.
 
-1. Create an app at <https://developer-dashboard.whoop.com> (any name;
-   redirect URI: `http://localhost:8765/callback`).
-2. `python3 -m whoops init`, put `client_id`/`client_secret` into
-   `config.json` under `providers.whoop`.
-3. `python3 -m whoops auth whoop`
-4. `python3 -m whoops sync --provider whoop --from 2026-06-01 --to 2026-06-10`
-5. `python3 -m whoops score --from 2026-06-01 --to 2026-06-10 --calendar my.ics`
+Per-minute HR setup (the path you want):
 
-(see `whoops/providers/whoop.py` docstring for the
-official-vs-unofficial details and current endpoint status)
+1. `python3 -m whoops init`
+2. Put your WHOOP **email + password** into `config.json` under
+   `providers.whoop` (`mode` is already `"unofficial"`).
+3. `python3 -m whoops sync --provider whoop --from 2026-06-01 --to 2026-06-10`
+   (logs in once, caches + auto-refreshes the token).
+4. `python3 -m whoops score --from 2026-06-01 --to 2026-06-10 --calendar my.ics`
+
+The token is cached so it never re-logs-in per request (repeated logins
+can trip account lockout). 2FA accounts need the interactive Cognito
+flow — see the `whoops/providers/whoop.py` docstring.
+
+Optional official OAuth (aggregates only, ToS-compliant): create an app
+at <https://developer-dashboard.whoop.com>, put `client_id`/`secret`
+into config, `python3 -m whoops auth whoop`. It won't give per-minute HR.
+
+> The internal API is unsupported and using it is against WHOOP's terms;
+> endpoints can change without notice. Use it on your own account only.
 
 ### Fitbit
 

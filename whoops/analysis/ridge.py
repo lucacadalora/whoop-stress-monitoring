@@ -71,8 +71,13 @@ def loocv_error(x: list[list[float]], y: list[float], lam: float) -> float:
 def ridge_with_loocv(
     x: list[list[float]], y: list[float], lambdas: list[float]
 ) -> tuple[list[float], float]:
-    """Pick lambda by LOOCV, return (coefficients, chosen_lambda)."""
-    best_lam, best_err = lambdas[0], float("inf")
+    """Pick lambda by LOOCV, return (coefficients, chosen_lambda).
+
+    Raises ValueError if every candidate lambda yields a singular design
+    matrix (e.g. lambdas=[0] with exactly collinear attendee columns);
+    callers degrade gracefully rather than fit a known-singular system.
+    """
+    best_lam, best_err = None, float("inf")
     for lam in lambdas:
         try:
             err = loocv_error(x, y, lam)
@@ -80,4 +85,6 @@ def ridge_with_loocv(
             continue
         if err < best_err:
             best_lam, best_err = lam, err
+    if best_lam is None:
+        raise ValueError("ridge: no non-singular lambda for this design")
     return ridge_fit(x, y, best_lam), best_lam
